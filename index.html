@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Laser Break - Power Up</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #020617;
+            color: #f8fafc;
+            touch-action: none;
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: screen;
+        }
+        .orbitron { font-family: 'Orbitron', sans-serif; }
+        canvas {
+            touch-action: none;
+            background: radial-gradient(circle at center, #0f172a 0%, #020617 100%);
+        }
+        .neon-border {
+            box-shadow: 0 0 20px rgba(244, 63, 94, 0.3);
+            border: 2px solid rgba(244, 63, 94, 0.4);
+        }
+        .gradient-text {
+            background: linear-gradient(to right, #f43f5e, #fb7185);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+        }
+        /* 화면 흔들림 효과 */
+        .shake {
+            animation: shake 0.2s cubic-bezier(.36,.07,.19,.97) both;
+        }
+        @keyframes shake {
+            10%, 90% { transform: translate3d(-1px, 0, 0); }
+            20%, 80% { transform: translate3d(2px, 0, 0); }
+            30%, 50%, 70% { transform: translate3d(-4px, 0, 0); }
+            40%, 60% { transform: translate3d(4px, 0, 0); }
+        }
+    </style>
+</head>
+<body class="p-2 md:p-4">
+
+    <div id="gameContainer" class="w-full max-w-2xl flex flex-col gap-4">
+        <header class="flex justify-between items-end px-2">
+            <div>
+                <h1 class="text-2xl md:text-4xl font-bold orbitron gradient-text">HEAVY LASER</h1>
+                <p class="text-[10px] md:text-xs text-rose-500/70 uppercase tracking-[0.3em]">Destruction Overdrive</p>
+            </div>
+            <div class="flex gap-6 text-right">
+                <div>
+                    <p class="text-[10px] text-slate-400 uppercase">Score</p>
+                    <p id="scoreUI" class="text-xl md:text-2xl font-bold orbitron text-white">0000</p>
+                </div>
+                <div>
+                    <p class="text-[10px] text-slate-400 uppercase">Time</p>
+                    <p id="timerUI" class="text-xl md:text-2xl font-bold orbitron text-emerald-400">60</p>
+                </div>
+                <div>
+                    <p class="text-[10px] text-slate-400 uppercase">Level</p>
+                    <p id="levelUI" class="text-xl md:text-2xl font-bold orbitron text-rose-400">1</p>
+                </div>
+            </div>
+        </header>
+
+        <div class="relative group">
+            <canvas id="gameCanvas" class="rounded-xl neon-border w-full h-auto max-h-[70vh]"></canvas>
+            
+            <div id="overlay" class="absolute inset-0 flex flex-col items-center justify-center bg-slate-950/80 rounded-xl transition-opacity z-10">
+                <h2 id="overlayTitle" class="text-4xl md:text-6xl font-bold orbitron text-rose-500 mb-6 text-center">HEAVY LOAD</h2>
+                <button id="startBtn" class="bg-rose-600 hover:bg-rose-500 text-white orbitron px-10 py-4 rounded-full font-bold text-xl transition-all transform hover:scale-110 active:scale-95 shadow-[0_0_25px_rgba(225,29,72,0.6)]">
+                    FIRE TO START
+                </button>
+                <p class="mt-6 text-slate-400 text-sm animate-pulse">Drag to Aim & Auto-Fire</p>
+            </div>
+        </div>
+
+        <div class="flex justify-between text-slate-500 text-[10px] md:text-xs px-2 uppercase tracking-widest">
+            <span>Power: <span class="text-rose-500">MAXIMUM</span></span>
+            <span>Destroy everything</span>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const container = document.getElementById('gameContainer');
+        const scoreUI = document.getElementById('scoreUI');
+        const timerUI = document.getElementById('timerUI');
+        const levelUI = document.getElementById('levelUI');
+        const overlay = document.getElementById('overlay');
+        const overlayTitle = document.getElementById('overlayTitle');
+        const startBtn = document.getElementById('startBtn');
+
+        let score = 0;
+        let level = 1;
+        let timeLeft = 60;
+        let gameRunning = false;
+        let bricks = [];
+        let bullets = [];
+        let particles = [];
+        let mouseX = 400;
+        let lastFired = 0;
+        let lastTimeUpdate = 0;
+        let fireRate = 150; 
+
+
+        // 캔버스 사이즈 설정
+        canvas.width = 800;
+        canvas.height = 600;
+
+        class Brick {
+            constructor(x, y, color) {
+                this.x = x;
+                this.y = y;
+                this.w = 70;
+                this.h = 25;
+                this.color = color;
+                this.alive = true;
+                this.hp = level; // 레벨에 따라 맷집 증가
+            }
+            draw() {
+                if (!this.alive) return;
+                ctx.beginPath();
+                ctx.roundRect(this.x, this.y, this.w, this.h, 4);
+                ctx.fillStyle = this.color;
+                ctx.shadowBlur = 10;
+                ctx.shadowColor = this.color;
+                ctx.fill();
+                ctx.closePath();
+                ctx.shadowBlur = 0;
+            }
+        }
+
+        class Bullet {
+            constructor(x, y) {
+                this.x = x;
+                this.y = y;
+                this.radius = 8; // 총알 크기 강화
+                this.speed = 15; // 총알 속도 대폭 강화
+                this.color = '#fff';
+            }
+            update() {
+                this.y -= this.speed;
+            }
+            draw() {
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+                ctx.fillStyle = this.color;
+                // 레이저 광원 효과
+                const gradient = ctx.createRadialGradient(this.x, this.y, 0, this.x, this.y, this.radius * 2);
+                gradient.addColorStop(0, '#fff');
+                gradient.addColorStop(0.4, '#fb7185');
+                gradient.addColorStop(1, 'transparent');
+                ctx.fillStyle = gradient;
+                ctx.fill();
+                ctx.closePath();
+            }
+        }
+
+        class Particle {
+            constructor(x, y, color) {
+                this.x = x;
+                this.y = y;
+                this.vx = (Math.random() - 0.5) * 10;
+                this.vy = (Math.random() - 0.5) * 10;
+                this.alpha = 1;
+                this.color = color;
+            }
+            update() {
+                this.x += this.vx;
+                this.y += this.vy;
+                this.alpha -= 0.02;
+            }
+            draw() {
+                ctx.globalAlpha = this.alpha;
+                ctx.fillStyle = this.color;
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, 3, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.globalAlpha = 1;
+            }
+        }
+
+        function handleMove(e) {
+            const rect = canvas.getBoundingClientRect();
+            const scaleX = canvas.width / rect.width;
+            let clientX = e.type.startsWith('touch') ? e.touches[0].clientX : e.clientX;
+            mouseX = (clientX - rect.left) * scaleX;
+            if (mouseX < 40) mouseX = 40;
+            if (mouseX > canvas.width - 40) mouseX = canvas.width - 40;
+        }
+
+        canvas.addEventListener('mousemove', handleMove);
+        canvas.addEventListener('touchmove', (e) => { e.preventDefault(); handleMove(e); }, { passive: false });
+
+        function initBricks() {
+            bricks = [];
+            const rows = 5;
+            const cols = 8;
+            const colors = ['#f43f5e', '#fb923c', '#facc15', '#4ade80', '#60a5fa'];
+            for (let r = 0; r < rows; r++) {
+                for (let c = 0; c < cols; c++) {
+                    bricks.push(new Brick(85 + c * 80, 60 + r * 35, colors[r]));
+                }
+            }
+        }
+
+        function createExplosion(x, y, color) {
+            for (let i = 0; i < 15; i++) {
+                particles.push(new Particle(x, y, color));
+            }
+            // 화면 흔들림 효과 유발
+            canvas.classList.add('shake');
+            setTimeout(() => canvas.classList.remove('shake'), 200);
+        }
+
+        function update(time) {
+            if (!gameRunning) return;
+
+            if (time - lastTimeUpdate > 1000) {
+                timeLeft--;
+                lastTimeUpdate = time;
+                
+                // 타이머 UI 업데이트 및 색상 변경
+                timerUI.innerText = timeLeft;
+                if (timeLeft <= 10) {
+                    timerUI.className = "text-xl md:text-2xl font-bold orbitron text-red-500 animate-pulse";
+                } else {
+                    timerUI.className = "text-xl md:text-2xl font-bold orbitron text-emerald-400";
+                }
+
+                if (timeLeft <= 0) {
+                    endGame("TIME OUT");
+                    return;
+                }
+            }
+
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // 자동 발사 로직
+            if (time - lastFired > fireRate) {
+                bullets.push(new Bullet(mouseX, canvas.height - 40));
+                lastFired = time;
+            }
+
+            // 벽돌 그리기
+            bricks.forEach(brick => brick.draw());
+
+            // 총알 업데이트 및 충돌 체크
+            bullets = bullets.filter(bullet => {
+                bullet.update();
+                bullet.draw();
+
+                let hit = false;
+                for (let brick of bricks) {
+                    if (brick.alive && 
+                        bullet.x > brick.x && bullet.x < brick.x + brick.w &&
+                        bullet.y > brick.y && bullet.y < brick.y + brick.h) {
+                        
+                        brick.hp--;
+                        if(brick.hp <= 0) {
+                            brick.alive = false;
+                            score += 10;
+                            createExplosion(bullet.x, bullet.y, brick.color);
+                        } else {
+                            createExplosion(bullet.x, bullet.y, '#fff'); // 피격 효과
+                        }
+                        
+                        hit = true;
+                        break;
+                    }
+                }
+                return !hit && bullet.y > 0;
+            });
+
+            // 파티클 업데이트
+            particles = particles.filter(p => {
+                p.update();
+                p.draw();
+                return p.alpha > 0;
+            });
+
+            // 플레이어 캐논 그리기
+            ctx.fillStyle = '#f43f5e';
+            ctx.shadowBlur = 20;
+            ctx.shadowColor = '#f43f5e';
+            ctx.beginPath();
+            ctx.moveTo(mouseX - 20, canvas.height);
+            ctx.lineTo(mouseX + 20, canvas.height);
+            ctx.lineTo(mouseX + 10, canvas.height - 30);
+            ctx.lineTo(mouseX - 10, canvas.height - 30);
+            ctx.fill();
+            ctx.shadowBlur = 0;
+
+            scoreUI.innerText = score.toString().padStart(4, '0');
+
+            // 레벨 클리어 체크
+            if (bricks.every(b => !b.alive)) {
+                level++;
+                levelUI.innerText = level;
+                timeLeft += 30; // 레벨 클리어 시 시간 보너스
+                fireRate = Math.max(50, fireRate - 10); 
+                initBricks();
+            }
+
+            requestAnimationFrame(update);
+        }
+
+        function startGame() {
+            score = 0;
+            level = 1;
+            timeLeft = 60;
+            lastTimeUpdate = performance.now();
+            gameRunning = true;
+            overlay.classList.add('opacity-0');
+            setTimeout(() => overlay.classList.add('hidden'), 300);
+            initBricks();
+            requestAnimationFrame(update);
+        }
+
+        function endGame(reason) {
+            gameRunning = false;
+            overlay.classList.remove('hidden');
+            setTimeout(() => overlay.classList.remove('opacity-0'), 10);
+            overlayTitle.innerHTML = `<span class="text-rose-500">${reason}</span><br><span class="text-2xl text-white">SCORE: ${score}</span>`;
+            startBtn.innerText = "RETRY";
+        }
+
+        startBtn.addEventListener('click', startGame);
+
+        initBricks();
+    </script>
+</body>
+</html>
